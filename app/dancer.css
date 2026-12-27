@@ -119,7 +119,12 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dancer * {
+  .dancer {
+    --beat: 1.65s;
+  }
+  .bounce,
+  .shadow,
+  .beats path {
     animation: none;
   }
 }

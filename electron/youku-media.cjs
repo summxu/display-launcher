@@ -9,7 +9,6 @@ let style
 let previousTime
 let lastMessage = ""
 let qualityStarted = false
-let expected
 let preview = false
 let advertising = false
 let waitingSince = 0
@@ -85,11 +84,23 @@ function fitPlayer() {
     "#ykPlayer { position:fixed!important; inset:0!important; width:100vw!important; height:100vh!important;",
     "z-index:2147483647!important; background:black!important }",
     "#ykPlayer video { object-fit:contain!important; width:100%!important; height:100%!important }",
+    "#youkubarrage, #ykPlayer [class*='youku-barrage_'],",
     "#ykPlayer [class*='danmu-layer'], #ykPlayer [class*='danmaku-layer'],",
     "#ykPlayer [class*='danmaku-container'], #ykPlayer [class*='danmu-container'] { display:none!important }",
   ].join("\n")
   document.head.append(style)
   style.disabled = official
+}
+
+// Youku mounts the switch separately from the video, sometimes outside #ykPlayer.
+// Each click advances one step (open -> lite -> off). Recheck after the UI updates.
+function closeDanmu(root) {
+  const toggle = document.getElementById("barrage-switch")
+  if (toggle) {
+    if (toggle.matches('[class*="turn-on"],[class*="turn-lite"]')) toggle.click()
+    return
+  }
+  root.querySelector('[title="关闭弹幕"],[aria-label="关闭弹幕"],[class*="danmu"] input:checked')?.click()
 }
 
 function isAd(root, media) {
@@ -107,14 +118,7 @@ function attach() {
     return
   }
   fitPlayer()
-  const current = location.pathname.match(/\/v_show\/id_([\w=-]+)\.html/)?.[1]
-  if (expected && current && expected !== current) {
-    if (started && normal() && video.duration - video.currentTime < 1.5) {
-      ended = true
-      status()
-    } else message("优酷已切换视频，请重新选择剧集")
-    return
-  }
+  if (!official) closeDanmu(root)
   const text = root.innerText
   const media = root.querySelector(".video-layer video") ||
     [...root.querySelectorAll("video")].filter(visible)
@@ -144,8 +148,6 @@ function attach() {
   preview ||= /正在试看|试看中|试看剩余|免费试看\s*\d/.test(text)
   if (!qualityStarted && !preview && !official) {
     qualityStarted = true
-    const toggle = root.querySelector('[title="关闭弹幕"],[aria-label="关闭弹幕"],[class*="danmu"] input:checked')
-    toggle?.click()
     void chooseQuality().catch(() => {})
   }
   if (!applied && media.readyState >= 2) {
@@ -172,9 +174,8 @@ window.addEventListener("ended", (event) => {
   status()
 }, true)
 
-ipcRenderer.once("configure", (_, position, _live, key) => {
+ipcRenderer.once("configure", (_, position) => {
   resume = position ?? 0
-  expected = key?.startsWith("youku:") ? key.slice(6) : undefined
   attach()
   setInterval(attach, 350)
 })

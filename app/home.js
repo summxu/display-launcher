@@ -36,11 +36,11 @@ function LoginDialog({ platform, onSuccess, close }) {
   useEffect(() => window.desktop?.login(platform, setState), [attempt, platform])
   useEffect(() => {
     if (state?.status === "success") {
-      if (state.account) onSuccess(state.account)
+      onSuccess(platform, state.account)
       close()
     } else if (state?.status === "cancelled") close()
     else retry.current?.focus()
-  }, [state, close, onSuccess])
+  }, [state, close, onSuccess, platform])
   const failed = state?.status === "expired" || state?.status === "error"
   return h(
     "dialog",
@@ -101,35 +101,28 @@ function LoginDialog({ platform, onSuccess, close }) {
   )
 }
 
-function Profile({ platform, login, open }) {
-  const [account, setAccount] = useState()
+// Home stays mounted during playback and exit confirmation, unlike the header.
+function useAccounts() {
+  const [accounts, setAccounts] = useState({})
+  const pending = useRef({})
+  async function update(platform, account) {
+    // A login can finish before the startup request for the same platform.
+    const request = account ? Promise.resolve(account) : window.desktop.account(platform)
+    pending.current[platform] = request
+    const value = await request.catch(() => null)
+    if (!value || pending.current[platform] !== request) return
+    if (document.activeElement?.dataset.key === platform) focusFirst()
+    setAccounts((previous) => ({ ...previous, [platform]: value }))
+  }
   useEffect(() => {
-    const desktop = window.desktop
-    if (!desktop || login) return
-    let current = 0
-    function refresh() {
-      const request = ++current
-      desktop
-        ?.account(platform)
-        .then((value) => {
-          if (request !== current) return
-          if (value && document.activeElement?.dataset.key === platform) focusFirst()
-          setAccount(value)
-        })
-        .catch(() => {
-          // Keep the previous avatar on temporary network errors.
-        })
-    }
-    // A completed Youku login already returned the account from the active page.
-    if (!account) refresh()
-    window.addEventListener("focus", refresh)
-    const timer = setInterval(refresh, platform === "youku" ? 600000 : 60000)
-    return () => {
-      current++
-      clearInterval(timer)
-      window.removeEventListener("focus", refresh)
-    }
-  }, [login, platform])
+    if (!window.desktop) return
+    for (const platform of Object.keys(platforms)) update(platform)
+    return () => { pending.current = {} }
+  }, [])
+  return [accounts, update]
+}
+
+function Profile({ platform, account, open }) {
   if (account)
     return h("img", {
       className: "avatar",
@@ -144,7 +137,7 @@ function Profile({ platform, login, open }) {
       className: "login",
       "data-key": platform,
       "aria-haspopup": "dialog",
-      onClick: () => open({ platform, onSuccess: setAccount }),
+      onClick: () => open(platform),
       "aria-label": "登录" + platforms[platform],
     },
     h("span", null, platform === "youku" ? "优酷" : "bilibili"),
@@ -208,6 +201,7 @@ function Card({ item, action, progress }) {
 }
 
 export default function Home({ catalog }) {
+  const [accounts, updateAccount] = useAccounts()
   const [tab, setTab] = useState(0)
   const [exiting, setExiting] = useState(false)
   const [login, setLogin] = useState(false)
@@ -370,8 +364,8 @@ export default function Home({ catalog }) {
         null,
         h(Clock, null),
         Object.keys(platforms).map((platform) => h(Profile, {
-          key: platform, platform, login: login?.platform === platform,
-          open: (request) => (window.desktop ? setLogin(request) : notify("请在大屏上登录")),
+          key: platform, platform, account: accounts[platform],
+          open: (name) => (window.desktop ? setLogin(name) : notify("请在大屏上登录")),
         })),
       ),
     ),
@@ -425,6 +419,6 @@ export default function Home({ catalog }) {
               ),
     ),
     message && h("p", { className: "toast" }, message),
-    login && h(LoginDialog, { ...login, close: () => setLogin(false) }),
+    login && h(LoginDialog, { platform: login, onSuccess: updateAccount, close: () => setLogin(false) }),
   )
 }

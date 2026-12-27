@@ -12,7 +12,6 @@ import {
   tvLink,
   type LoginState,
   type Platform,
-  episodeKey,
   type Account,
   type CastPlaylist,
   type Control,
@@ -80,9 +79,14 @@ export async function start() {
     listening = true
     deliverCast()
   })
+  // Share the startup lookup with the quality picker, including concurrent requests.
+  let biliAccount: ReturnType<typeof account> | undefined
+  function getBiliAccount() {
+    return biliAccount ??= account().catch(() => null)
+  }
   ipcMain.handle("account", (event, platform: Platform) => {
     if (event.sender !== screen || event.senderFrame !== screen.mainFrame) return null
-    return platform === "youku" ? youkuAccount(win) : account()
+    return platform === "youku" ? youkuAccount(win) : getBiliAccount()
   })
   screen.setWindowOpenHandler(() => ({ action: "deny" }))
   screen.on("will-navigate", (event, url) => {
@@ -174,10 +178,7 @@ export async function start() {
       return best ? choices.indexOf(best) : -1
     })
     if (!target.live && !youku) {
-      const vip = account()
-        .then((user) => !!user?.vip)
-        .catch(() => false)
-      web.ipc.handle("quality-vip", () => vip)
+      web.ipc.handle("quality-vip", async () => !!(await getBiliAccount())?.vip)
     }
     active = { view, target, saved: 0, external: youku ? link.url : undefined }
     web.setAudioMuted(true)
@@ -205,15 +206,7 @@ export async function start() {
     web.on("dom-ready", () => {
       if (active?.view !== view) return
       if (youku && !ui.getVisible()) web.send("command", "official")
-      web.send("configure", resume, target.live, target.key)
-    })
-    web.on("did-navigate-in-page", (_, url, isMainFrame) => {
-      if (youku || target.live || !isMainFrame || active?.view !== view || !active.last?.ready) return
-      const last = active.last
-      if (last.duration - last.position > 1 || !url.startsWith("https://www.bilibili.com/")) return
-      if (/^https:\/\/www\.bilibili\.com\/(video\/(BV\w+|av\d+)|bangumi\/play\/(ss|ep)\d+)/i.test(url) &&
-          episodeKey(url) !== target.key)
-        updateMedia({ ...last, position: last.duration, ended: true })
+      web.send("configure", resume, target.live)
     })
     const problem = (message: string) => {
       if (active?.view === view && !active.last?.ready)
@@ -273,7 +266,9 @@ export async function start() {
     loginRequest = new AbortController()
     const { signal } = loginRequest
     const update = (state: LoginState) => {
-      if (!signal.aborted && !screen.isDestroyed()) screen.send("login-state", platform, state)
+      if (signal.aborted || screen.isDestroyed()) return
+      if (platform === "bilibili" && state.status === "success") biliAccount = undefined
+      screen.send("login-state", platform, state)
     }
     if (platform === "youku") {
       void youkuLogin(win, signal, update, (show) => { if (!signal.aborted) officialLogin = show })
